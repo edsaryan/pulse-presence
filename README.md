@@ -30,6 +30,22 @@ is randomised while a strap's is stable.
 > Not affiliated with, endorsed by or sponsored by WHOOP or any other strap maker. It uses only the standard Bluetooth Heart Rate
 > service, no reverse engineering and no vendor API. "WHOOP" is a trademark of its owner and is named here only to say what it works with.
 
+## What it's for
+
+It started as a way to switch lights and wake a desk robot. The four events are good for:
+
+- **Lights.** On when you walk into the room, off a couple of minutes after you leave, and back on by themselves if you
+  only stepped out for a coffee (`arrived`, `away_soft`, `returned_soft`).
+- **Waking a robot or starting a program.** `arrived` launches it, so it is ready (and can say hello) when you sit down.
+- **Lock the computer** when you walk away from the desk (`away_soft`).
+- **Heating or a fan** that only runs while you're in the room (`arrived`, `left`).
+- **Pause music or a film** when you step out, and resume it when you're back (`away_soft`, `returned_soft`).
+- **A desk-time log:** a script that appends a line to a CSV file on every `arrived` and `left`.
+- **More than one room:** run a second board with its own config and `run_dir`, for example one next to a home treadmill
+  that switches on the fan and your workout playlist when you step into the gym corner.
+
+Please don't use it for locks, alarms or anything that has to be secure: see [Limits](#limits-please-read).
+
 ## What you need
 
 - A strap or watch that **broadcasts** heart rate over Bluetooth LE. WHOOP does this when *Heart Rate Broadcast* is enabled in its app;
