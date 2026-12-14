@@ -25,7 +25,7 @@ is randomised while a strap's is stable.
 - A strap or watch that **broadcasts** heart rate over Bluetooth LE. WHOOP does this when *Heart Rate Broadcast* is enabled in its app;
   most chest straps and many watches have an equivalent.
 - An **ESP32** board with a USB-to-UART bridge. Tested on an ESP32-S3-DevKitC-1 clone; a classic ESP32 works with a one-line change.
-- A computer that stays on near the board (Mac mini, Raspberry Pi, a home server) running Python 3.9+ and `pyserial`.
+- A computer that stays on near the board (Mac mini, Raspberry Pi, a home server) running Python 3.10+ and `pyserial`.
 - A USB cable. **Plug the board straight into the computer, not into a shared hub** (see Troubleshooting).
 
 ## Quick start
@@ -66,7 +66,7 @@ is randomised while a strap's is stable.
 Each event lists actions in `config.json`. An action is either `{"run": ["cmd", "arg"]}` or `{"url": "http://...", "method": "POST"}`.
 Per-action options: `"hours": ["15:30","08:00"]` (only then; may wrap midnight), `"cooldown_s": 120`, `"require_real_absence": true`.
 
-Commands get `PULSE_EVENT`, `PULSE_RSSI`, `PULSE_REAL_ABSENCE` (`1` after a genuine absence of at least `min_real_absence_s`, else `0`) and
+Commands get `PULSE_EVENT`, `PULSE_RSSI`, `PULSE_REAL_ABSENCE` (on `arrived` only: `1` after a genuine absence of at least `min_real_absence_s`, else `0`; empty for other events) and
 `PULSE_FLAGS` in their environment. A command that exits with code **3** means "I had nothing to do" (for example the lights were already off),
 and then `returned_soft` is not armed, so the program will not switch on lights it never switched off.
 
@@ -116,7 +116,7 @@ the people involved. Use the guest mode when visitors are in the house. Do not t
 python3 tests/test_pulse_presence.py     # synthetic data and a fake serial port; no hardware needed
 ```
 
-Tested with Python 3.9 and 3.12, ESPHome 2026.11 and an ESP32-S3 clone on macOS. Linux is expected to work but is untested.
+CI runs the tests on Python 3.10 and 3.13. Tested by hand with ESPHome 2026.11 and an ESP32-S3 clone on macOS. Linux is expected to work but is untested.
 
 ## Licence
 

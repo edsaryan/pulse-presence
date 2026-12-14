@@ -3,8 +3,10 @@
 import os
 import sys
 import time
+import tempfile
 import types
 from datetime import datetime
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import pulse_presence as p
@@ -31,6 +33,21 @@ def run(readings, start=0.0, step=2.0, d=None, **kw):
         t += step
     return out, d, t
 
+
+# ---- configuration ---------------------------------------------------------------------------------------------------
+def exits(fn):
+    try:
+        fn()
+    except SystemExit as ex:
+        return str(ex.code)
+    return None
+
+
+check("a missing config file stops with a clear message", "not found" in (exits(lambda: p.load_conf("no-such-file.json")) or ""))
+with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as bad:
+    bad.write("{ not json")
+check("a broken config file stops with a clear message", "not valid JSON" in (exits(lambda: p.load_conf(bad.name)) or ""))
+os.unlink(bad.name)
 
 # ---- arrival and departure ---------------------------------------------------------------------------------------
 ev, d, t = run([-60] * 10)
@@ -112,6 +129,18 @@ check("short absence: x skipped", sel("arrived", ["short-absence"], evening) == 
 check("any suppressed flag runs nothing", sel("arrived", ["suppressed:cooldown"], evening) == [])
 check("per-action cooldown", sel("arrived", [], noon, {("arrived", 2): 950.0}) == [0])
 check("returned_soft needs an away_soft action to have run", sel("returned_soft", [], noon, armed=False) == [] and sel("returned_soft", [], noon, armed=True) == [0])
+
+def env_for(event, flags):
+    """The environment run_action would hand a command, captured with a fake subprocess.run."""
+    seen = {}
+    with mock.patch.object(p.subprocess, "run", lambda *a, **kw: seen.update(kw["env"]) or types.SimpleNamespace(returncode=0)):
+        p.run_action({"run": ["x"]}, event, -60.0, flags)
+    return seen
+
+
+check("PULSE_REAL_ABSENCE is 1 on a real arrival", env_for("arrived", [])["PULSE_REAL_ABSENCE"] == "1")
+check("PULSE_REAL_ABSENCE is 0 on a short-absence arrival", env_for("arrived", ["short-absence"])["PULSE_REAL_ABSENCE"] == "0")
+check("PULSE_REAL_ABSENCE is empty on other events", env_for("left", [])["PULSE_REAL_ABSENCE"] == "")
 check("hours window wraps midnight", p.in_hours(["23:00", "07:00"], datetime(2026, 1, 1, 2, 0)) and not p.in_hours(["23:00", "07:00"], noon))
 
 # ---- scanner watchdog ----------------------------------------------------------------------------------------------------------------------

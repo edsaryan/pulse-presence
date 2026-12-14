@@ -68,8 +68,14 @@ DEFAULTS = {
 # --------------------------------------------------------------------------------------------------------------------
 def load_conf(path):
     conf = json.loads(json.dumps(DEFAULTS))
-    if path and os.path.exists(path):
-        user = json.load(open(path))
+    if path:
+        if not os.path.exists(path):
+            sys.exit(f"config file not found: {path}\n(copy config.example.json to config.json and edit it)")
+        try:
+            with open(path) as f:
+                user = json.load(f)
+        except json.JSONDecodeError as ex:
+            sys.exit(f"{path} is not valid JSON: {ex}")
         for k, v in user.items():
             if k == "activity" and isinstance(v, dict):
                 conf["activity"].update(v)
@@ -231,8 +237,10 @@ def select_actions(conf, event, flags, now_dt, now_ts, last_run, soft_armed):
 
 def run_action(act, event, rssi, flags):
     """Run one action. Returns a short result string and an exit-style code (0 ok, 3 'nothing to do', other = failure)."""
+    # real absence only means something for an arrival; other events get an empty value
+    real = ("0" if "short-absence" in flags else "1") if event == "arrived" else ""
     env = dict(os.environ, PULSE_EVENT=event, PULSE_RSSI="" if rssi is None else f"{rssi:.0f}",
-               PULSE_REAL_ABSENCE="0" if "short-absence" in flags else "1", PULSE_FLAGS=",".join(flags))
+               PULSE_REAL_ABSENCE=real, PULSE_FLAGS=",".join(flags))
     if "run" in act:
         r = subprocess.run(act["run"], capture_output=True, text=True, timeout=act.get("timeout_s", 30), env=env)
         return f"exit {r.returncode}", r.returncode
