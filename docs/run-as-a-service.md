@@ -60,5 +60,6 @@ WantedBy=multi-user.target
 ## Examples of actions
 
 - Home Assistant: create a webhook automation and use `{"url": "http://homeassistant.local:8123/api/webhook/pulse-arrived"}`.
-- A shell script that switches lights and uses exit code 3 when they were already in the wanted state.
+- A shell script that switches lights and uses exit code 3 when they were already in the wanted state:
+  see [examples/lights.sh](../examples/lights.sh).
 - MQTT: `{"run": ["mosquitto_pub", "-h", "broker", "-t", "home/presence/me", "-m", "arrived"]}` (needs `mosquitto-clients`).

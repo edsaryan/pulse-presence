@@ -1,5 +1,10 @@
 # pulse-presence
 
+[![tests](https://github.com/edsaryan/pulse-presence/actions/workflows/ci.yml/badge.svg)](https://github.com/edsaryan/pulse-presence/actions/workflows/ci.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)
+![ESPHome](https://img.shields.io/badge/firmware-ESPHome-000000.svg)
+
 **Room-level "is this person here?" from the Bluetooth heart-rate strap they already wear, heard by a $10 ESP32 on a USB cable.**
 
 No cameras, no cloud, no phone app, no Wi-Fi on the sensor. The strap broadcasts its heart rate over Bluetooth; the ESP32 passively
@@ -7,10 +12,15 @@ listens (it never connects, so the strap's phone sync is unaffected) and reports
 program turns that into four clean events (`arrived`, `left`, `away_soft`, `returned_soft`) that run **your** commands or webhooks:
 lights, a Home Assistant automation, a shell script, anything.
 
-```
- strap ))) Bluetooth ))) ESP32 --USB serial--> pulse_presence.py --> your script / webhook
- (HR broadcast)          (passive scan)         (smoothing, hysteresis,
-                                                 restart-proof state)
+```mermaid
+flowchart LR
+    strap["Heart-rate strap<br/><i>broadcasting HR</i>"]
+    esp["ESP32<br/><i>passive Bluetooth scan</i>"]
+    py["pulse_presence.py<br/><i>smoothing · hysteresis<br/>restart-proof state</i>"]
+    act["Your script<br/>or webhook"]
+    strap -. Bluetooth LE .-> esp
+    esp -- USB serial --> py
+    py -- "arrived · left<br/>away_soft · returned_soft" --> act
 ```
 
 Why a strap and not a phone or a motion sensor? It is *you*, specifically, it works through walls at room level, it does not
@@ -65,6 +75,7 @@ is randomised while a strap's is stable.
 
 Each event lists actions in `config.json`. An action is either `{"run": ["cmd", "arg"]}` or `{"url": "http://...", "method": "POST"}`.
 Per-action options: `"hours": ["15:30","08:00"]` (only then; may wrap midnight), `"cooldown_s": 120`, `"require_real_absence": true`.
+[`examples/lights.sh`](examples/lights.sh) is a ready-to-copy action that switches a Home Assistant light.
 
 Commands get `PULSE_EVENT`, `PULSE_RSSI`, `PULSE_REAL_ABSENCE` (on `arrived` only: `1` after a genuine absence of at least `min_real_absence_s`, else `0`; empty for other events) and
 `PULSE_FLAGS` in their environment. A command that exits with code **3** means "I had nothing to do" (for example the lights were already off),
