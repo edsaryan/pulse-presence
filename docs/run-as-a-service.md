@@ -1,0 +1,64 @@
+# Running pulse-presence as a service
+
+Always run `--live` only after a dry run has printed the events you expect.
+
+## macOS (launchd), tested
+
+Save as `~/Library/LaunchAgents/com.example.pulse-presence.plist`, adjusting the three paths:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.example.pulse-presence</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/python3</string>
+    <string>-u</string>
+    <string>/path/to/pulse-presence/pulse_presence.py</string>
+    <string>--config</string><string>/path/to/pulse-presence/config.json</string>
+    <string>--live</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>/path/to/pulse-presence/run/listener.log</string>
+  <key>StandardErrorPath</key><string>/path/to/pulse-presence/run/listener.log</string>
+</dict>
+</plist>
+```
+
+```
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.example.pulse-presence.plist
+launchctl kickstart -k gui/$(id -u)/com.example.pulse-presence      # restart
+launchctl bootout gui/$(id -u)/com.example.pulse-presence           # stop (do this before flashing the board)
+```
+
+Notes:
+- The interpreter must have `pyserial` (`pip3 install pyserial` for that interpreter, or point at a virtualenv's `python`).
+- A background service does not get some macOS permissions (Bluetooth, Apple Events). If your *actions* need them, run those
+  actions through something that holds the permission and call it by URL.
+- A restart is safe: the previous state is restored, so it is not mistaken for an arrival.
+
+## Linux (systemd), untested
+
+```ini
+[Unit]
+Description=pulse-presence
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 -u /opt/pulse-presence/pulse_presence.py --config /opt/pulse-presence/config.json --live
+Restart=always
+User=youruser
+SupplementaryGroups=dialout
+
+[Install]
+WantedBy=multi-user.target
+```
+
+## Examples of actions
+
+- Home Assistant: create a webhook automation and use `{"url": "http://homeassistant.local:8123/api/webhook/pulse-arrived"}`.
+- A shell script that switches lights and uses exit code 3 when they were already in the wanted state.
+- MQTT: `{"run": ["mosquitto_pub", "-h", "broker", "-t", "home/presence/me", "-m", "arrived"]}` (needs `mosquitto-clients`).

@@ -1,0 +1,92 @@
+# pulse-presence firmware: passively listen for a Bluetooth heart-rate strap and report it over USB serial.
+#
+# No Wi-Fi, no cloud, no Home Assistant needed: the board is a dumb sensor on a USB cable, and the Mac/PC/Pi it is plugged into
+# makes the decisions (pulse_presence.py). Every two seconds it prints one line, for example:
+#
+#     PRES present=1 rssi=-67 adv=1130 up=12
+#       present  1 while the strap was heard in the last 90 s
+#       rssi     smoothed signal strength in dBm (-127 = not heard)
+#       adv      count of EVERY Bluetooth advertisement heard from ANY device (scanner health: a frozen counter means a stalled scanner)
+#       up       seconds since boot
+#
+# Why Wi-Fi is left out: a board that keeps retrying a network it cannot join (guest networks isolate clients) fights its own
+# Bluetooth radio and can stall scanning. USB serial is boring and reliable. If you want Home Assistant, add wifi:/api: blocks.
+#
+# Board: written for an ESP32-S3-DevKitC-1 clone with a USB-to-UART bridge (the "UART" USB port), N16R8 variant.
+#  - If your board has no octal PSRAM, DELETE the psram: block and set flash_size to your board's flash size.
+#  - If your board prints logs on the native USB port instead, remove "hardware_uart: UART0" from logger:.
+#  - A classic ESP32 works too: use board: esp32dev and drop the psram block.
+
+esphome:
+  name: pulse-presence
+
+esp32:
+  board: esp32-s3-devkitc-1
+  flash_size: 16MB
+  framework:
+    type: esp-idf
+
+# N16R8 boards: 8 MB octal PSRAM uses GPIO35, 36 and 37 (do not use them for anything else).
+psram:
+  mode: octal
+  speed: 80MHz
+
+logger:
+  level: INFO
+  hardware_uart: UART0      # send logs out of the UART bridge port that the computer reads
+
+globals:
+  - id: adv_count
+    type: uint32_t
+    initial_value: '0'
+
+# Passive scan: we only HEAR advertisements and never connect to the strap, so its phone sync is unaffected.
+esp32_ble_tracker:
+  scan_parameters:
+    interval: 320ms
+    window: 300ms
+    active: false
+  on_ble_advertise:
+    then:
+      - lambda: |-
+          id(adv_count)++;                                    // scanner health: every advertisement from any device
+          // Discovery helper: log (at most once per 5 s) devices that advertise the standard Heart Rate service (0x180D)
+          // or have WHOOP in their name, so you can read your strap's address from the log the first time.
+          bool is_hr = false;
+          for (auto &u : x.get_service_uuids()) {
+            if (u == esp32_ble::ESPBTUUID::from_uint16(0x180D)) { is_hr = true; break; }
+          }
+          std::string name = x.get_name();
+          std::string upper = name;
+          for (auto &c : upper) c = toupper(c);
+          bool strapish = upper.find("WHOOP") != std::string::npos;
+          static uint32_t last_log = 0;
+          if ((is_hr || strapish) && (millis() - last_log > 5000)) {
+            last_log = millis();
+            ESP_LOGI("ble-heart", "%s  name='%s'  rssi=%d dBm  heart-rate-service=%s",
+                     x.address_str().c_str(), name.c_str(), x.get_rssi(), is_hr ? "yes" : "no");
+          }
+
+interval:
+  - interval: 2s
+    then:
+      - lambda: |-
+          ESP_LOGI("presence", "PRES present=%d rssi=%.0f adv=%u up=%u",
+                   id(strap_present).state ? 1 : 0,
+                   id(strap_rssi).has_state() ? id(strap_rssi).state : -127.0f,
+                   (unsigned) id(adv_count), (unsigned) (millis() / 1000));
+
+binary_sensor:
+  - platform: ble_presence
+    mac_address: !secret strap_mac
+    id: strap_present
+    timeout: 90s              # how long without hearing the strap before it counts as gone
+
+sensor:
+  - platform: ble_rssi
+    mac_address: !secret strap_mac
+    id: strap_rssi
+    filters:
+      - sliding_window_moving_average:
+          window_size: 5
+          send_every: 1

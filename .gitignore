@@ -1,0 +1,10 @@
+# secrets and private working data: never commit these
+esphome/secrets.yaml
+run/
+config.json
+*.log
+__pycache__/
+*.pyc
+.esphome/
+.venv*/
+*.bak*

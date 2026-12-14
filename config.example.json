@@ -1,0 +1,31 @@
+{
+  "serial_port": "/dev/cu.usbserial-0001",
+  "run_dir": "./run",
+
+  "arrive_dbm": -80,
+  "leave_dbm": -88,
+  "arrive_hold_s": 6,
+  "soft_hold_s": 120,
+  "leave_hold_s": 240,
+  "min_real_absence_s": 600,
+  "arrive_cooldown_s": 600,
+  "quiet_hours": ["23:00", "07:00"],
+
+  "activity": { "macos_hid_idle": true, "files": [], "veto_s": 150 },
+
+  "actions": {
+    "arrived": [
+      { "run": ["/path/to/your/script.sh", "arrived"], "require_real_absence": false, "cooldown_s": 120 },
+      { "url": "http://127.0.0.1:8123/api/webhook/pulse-arrived", "method": "POST" }
+    ],
+    "away_soft": [
+      { "run": ["/path/to/your/script.sh", "soft-away"] }
+    ],
+    "returned_soft": [
+      { "run": ["/path/to/your/script.sh", "soft-return"] }
+    ],
+    "left": [
+      { "run": ["/path/to/your/script.sh", "left"] }
+    ]
+  }
+}
