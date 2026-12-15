@@ -10,6 +10,11 @@ never triggers anything, and emits four events:
     away_soft      the strap has been weak/silent for soft_hold_s (a short "probably gone" signal, e.g. to turn lights off)
     returned_soft  the signal came back after an away_soft action ran (undo what away_soft did)
 
+and two about the sensor itself, so a broken board never fails silently:
+
+    sensor_down    the board has sent nothing for sensor_down_after_s (unplugged, USB glitch, crashed)
+    sensor_up      the board is talking again after a sensor_down
+
 Each event can run commands or call URLs (the "actions" section of the config). Nothing else is built in: no lights, no cloud.
 
 It is deliberately defensive, because every failure mode below really happened:
@@ -24,6 +29,7 @@ DEFAULT IS A DRY RUN: it prints what it WOULD do. Add --live to really run the a
     python3 pulse_presence.py --config config.json --calibrate     live signal readout for walking around (about 60 s)
     python3 pulse_presence.py --config config.json                 dry run
     python3 pulse_presence.py --config config.json --live          run the actions
+    python3 pulse_presence.py --config config.json --health        exit 0 if the running listener and its sensor are fine
 
 Guest mode: create the file  <run_dir>/guest_mode  to suppress every action (delete it to resume).
 MIT licence. Not affiliated with WHOOP or any strap maker; it uses the standard Bluetooth Heart Rate service only.
@@ -59,6 +65,8 @@ DEFAULTS = {
     "activity": {"macos_hid_idle": False, "files": [], "veto_s": 150},   # recent activity means "here": never away
     "scan_stall_s": 120,                  # board alive but no advertisement from ANY device for this long = scanner stalled
     "scan_reset_cooldown_s": 600,
+    "sensor_down_after_s": 60,            # board silent this long -> "sensor_down" event (a reconnect takes a few seconds)
+    "health_max_age_s": 30,               # --health: the status file must be fresher than this (the listener rewrites it every poll)
     "actions": {},                        # see config.example.json
 }
 
@@ -253,6 +261,24 @@ def run_action(act, event, rssi, flags):
     return "no 'run' or 'url' in action", 1
 
 
+def do_actions(conf, ev, flags, rssi, live, last_run, soft_armed):
+    """Select and run (or, in a dry run, print) the actions for one event. Returns True if any action did something (exit 0)."""
+    ran_any = False
+    for i, act in select_actions(conf, ev, flags, datetime.now(), time.time(), last_run, soft_armed):
+        if not live:
+            log(f"  (dry run) would run action {ev}[{i}]: {act.get('run') or act.get('url')}")
+            continue
+        try:
+            result, code = run_action(act, ev, rssi, flags)
+        except Exception as ex:
+            result, code = type(ex).__name__, 1
+        log(f"  action {ev}[{i}] -> {result}")
+        last_run[(ev, i)] = time.time()
+        if code == 0:
+            ran_any = True                 # code 3 means "nothing to do" and does not arm returned_soft
+    return ran_any
+
+
 # --------------------------------------------------------------------------------------------------------------------
 # serial source: robust against USB glitches
 # --------------------------------------------------------------------------------------------------------------------
@@ -275,6 +301,7 @@ class SerialSource:
         self.adv, self.adv_rise, self.up = None, time.time(), None
         self.lines, self.boots, self.reconnects, self.resets = 0, 0, 0, 0
         self.last_line, self.last_reset = time.time(), 0.0
+        self.last_data = time.time()          # like last_line, but reopening the port does not move it: only real data does
         self._open()
         threading.Thread(target=self._run, daemon=True).start()
 
@@ -318,7 +345,7 @@ class SerialSource:
 
     def _line(self, text):
         self.lines += 1
-        self.last_line = time.time()
+        self.last_line = self.last_data = time.time()
         if self.BOOT_RX.search(text):
             self.boots += 1
         m = self.RX.search(text)
@@ -355,6 +382,44 @@ def scanner_stalled(now, board_alive, adv_known, adv_rise, last_reset, stall_s, 
     A quiet strap alone never triggers it: other people's phones and TVs keep the counter moving. (An empty, radio-quiet house
     can look stalled too, so callers reset at most once per stall episode.)"""
     return bool(board_alive and adv_known and now - adv_rise >= stall_s and now - last_reset >= cooldown_s)
+
+
+class SensorWatch:
+    """Turns "how long has the board been silent?" into sensor_down / sensor_up events. Pure: no I/O, tested with fake numbers.
+
+    sensor_down fires once, after down_after_s of silence. sensor_up fires once, when data flows again after a sensor_down.
+    A short silence (a USB reconnect) fires nothing at all."""
+
+    def __init__(self, down_after_s):
+        self.down_after_s = down_after_s      # this much silence means the sensor is down
+        self.down = False                     # True between a sensor_down and the next sensor_up
+        self.last_silence = 0.0
+
+    def update(self, silence_s):
+        # The silence clock only ever goes DOWN when the board sends data, so "shorter than last time" means "talking again".
+        # No threshold needed, which keeps it from flapping whatever down_after_s is set to.
+        data_arrived = silence_s < self.last_silence
+        self.last_silence = silence_s
+        if not self.down and silence_s >= self.down_after_s:
+            self.down = True
+            return ["sensor_down"]
+        if self.down and data_arrived:
+            self.down = False
+            return ["sensor_up"]
+        return []
+
+
+def health_check(status, now, max_age_s):
+    """Judge a presence_status.json written by a running listener. Returns (ok, message). Pure (tested).
+    A stale file means the listener itself has stopped: it cannot report its own death, so freshness is the check."""
+    if status is None:
+        return False, "no status file: is the listener running, with the same run_dir?"
+    age = now - status.get("updated", 0)
+    if age > max_age_s:
+        return False, f"listener not running: status file last updated {age:.0f} s ago"
+    if status.get("sensor") == "down":
+        return False, f"sensor down: no data from the board for {status.get('sensor_silent_s', '?')} s"
+    return True, f"ok: state {status.get('state')}, sensor {status.get('sensor', 'unknown')}"
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -465,8 +530,19 @@ def main():
     ap.add_argument("--config", default="config.json")
     ap.add_argument("--live", action="store_true", help="really run the actions (default: dry run)")
     ap.add_argument("--calibrate", action="store_true")
+    ap.add_argument("--health", action="store_true",
+                    help="check a running listener through its status file (does not open the serial port); exit 0 = ok")
     a = ap.parse_args()
     conf = load_conf(a.config)
+    if a.health:
+        try:
+            with open(os.path.join(conf["run_dir"], "presence_status.json")) as f:
+                status = json.load(f)
+        except (OSError, ValueError):
+            status = None
+        ok, msg = health_check(status, time.time(), conf["health_max_age_s"])
+        print(msg)
+        return 0 if ok else 1
     os.makedirs(conf["run_dir"], exist_ok=True)
     src = SerialSource(conf["serial_port"])
     if a.calibrate:
@@ -482,6 +558,15 @@ def main():
     minutes = MinuteLog(conf["run_dir"], lambda: src)
     last_saved, stall_reset_done, sensor_down_logged = 0.0, False, False
     last_run, soft_armed = {}, False
+    watch = SensorWatch(conf["sensor_down_after_s"])
+    status_path = os.path.join(conf["run_dir"], "presence_status.json")
+
+    def write_status(**fields):
+        silence = time.time() - src.last_data
+        write_json_atomic(status_path, dict(
+            fields, updated=int(time.time()), state=d.state, sensor="down" if watch.down else "ok",
+            sensor_silent_s=int(silence), reconnects=src.reconnects, scanner_resets=src.resets, board_boots=src.boots))
+
     log(f"pulse-presence started ({'LIVE' if a.live else 'DRY RUN'}), port {conf['serial_port']}")
 
     while True:
@@ -500,14 +585,19 @@ def main():
             except Exception as ex:
                 log(f"board reset FAILED: {type(ex).__name__}")
 
+        # sensor health: alert once when the board goes quiet for a while, and once when it is back.
+        # Not muted by guest mode: that is for visitors, not for hiding a broken sensor.
+        for ev in watch.update(time.time() - src.last_data):
+            log(f"{ev}   (board silent for {time.time() - src.last_data:.0f} s)" if ev == "sensor_down" else ev)
+            do_actions(conf, ev, [], None, a.live, last_run, soft_armed)
+
         # a dead sensor freezes the state machine; it must never look like the person leaving
         if not src.link_ok():
             if d.state == "near" and not sensor_down_logged:
                 log("board: no data from the sensor, holding state (this is not the person leaving)")
                 sensor_down_logged = True
             d.hold()
-            write_json_atomic(os.path.join(conf["run_dir"], "presence_status.json"),
-                              {"updated": int(time.time()), "state": d.state, "rssi_smoothed": None, "rssi_raw": None, "note": "sensor-down"})
+            write_status(rssi_smoothed=None, rssi_raw=None, note="sensor-down")
             time.sleep(conf["poll_seconds"])
             continue
         if sensor_down_logged:
@@ -525,28 +615,13 @@ def main():
                 write_json_atomic(state_path, d.export_state())
             except OSError:
                 pass
-        write_json_atomic(os.path.join(conf["run_dir"], "presence_status.json"),
-                          {"updated": int(time.time()), "state": d.state, "rssi_smoothed": s, "rssi_raw": rssi,
-                           "note": ",".join(events) + (";active" if active else "")})
+        write_status(rssi_smoothed=s, rssi_raw=rssi, note=",".join(events) + (";active" if active else ""))
 
         names = [e for e in events if e in ("arrived", "left", "away_soft", "returned_soft")]
         flags = [e for e in events if e not in names]
         for ev in names:
             log(f"{ev}   (smoothed {s:.0f} dBm){'  ' + ','.join(flags) if flags else ''}")
-            todo = select_actions(conf, ev, flags, datetime.now(), time.time(), last_run, soft_armed)
-            ran_any = False
-            for i, act in todo:
-                if not a.live:
-                    log(f"  (dry run) would run action {ev}[{i}]: {act.get('run') or act.get('url')}")
-                    continue
-                try:
-                    result, code = run_action(act, ev, rssi, flags)
-                except Exception as ex:
-                    result, code = type(ex).__name__, 1
-                log(f"  action {ev}[{i}] -> {result}")
-                last_run[(ev, i)] = time.time()
-                if code == 0:
-                    ran_any = True                 # code 3 means "nothing to do" and does not arm returned_soft
+            ran_any = do_actions(conf, ev, flags, rssi, a.live, last_run, soft_armed)
             if ev == "away_soft":
                 soft_armed = ran_any
             elif ev in ("returned_soft", "arrived", "left"):

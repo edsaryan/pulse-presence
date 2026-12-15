@@ -10,6 +10,7 @@
   "min_real_absence_s": 600,
   "arrive_cooldown_s": 600,
   "quiet_hours": ["23:00", "07:00"],
+  "sensor_down_after_s": 60,
 
   "activity": { "macos_hid_idle": true, "files": [], "veto_s": 150 },
 
@@ -26,6 +27,12 @@
     ],
     "left": [
       { "run": ["/path/to/your/script.sh", "left"] }
+    ],
+    "sensor_down": [
+      { "run": ["/path/to/your/notify.sh", "pulse-presence: the sensor has gone quiet"] }
+    ],
+    "sensor_up": [
+      { "run": ["/path/to/your/notify.sh", "pulse-presence: the sensor is back"] }
     ]
   }
 }
