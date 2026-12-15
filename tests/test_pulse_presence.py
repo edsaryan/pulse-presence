@@ -151,6 +151,32 @@ check("reset only once per cooldown", not S(1000, True, True, 800, 700, 120, 600
 check("board silent: not this watchdog's job", not S(1000, False, True, 800, 0, 120, 600))
 check("firmware without the counter: never reset", not S(1000, True, False, 0, 0, 120, 600))
 
+# ---- sensor health ----------------------------------------------------------------------------------------------------------------
+def watch_run(silences, w=None):
+    """Feed a list of 'seconds the board has been silent' readings; return the events and the watch."""
+    w = w or p.SensorWatch(down_after_s=60)
+    return [e for s in silences for e in w.update(s)], w
+
+
+ev, _ = watch_run([0, 2, 4, 2, 0])
+check("a talking board: no sensor events", ev == [])
+ev, _ = watch_run([0, 10, 20, 30, 0])
+check("a short silence (USB reconnect) fires nothing", ev == [])
+ev, w = watch_run([0, 30, 59, 60, 62, 120, 300])
+check("a long silence fires sensor_down exactly once", ev == ["sensor_down"] and w.down)
+ev, w = watch_run([1, 0, 2], w)
+check("data again after sensor_down fires sensor_up exactly once", ev == ["sensor_up"] and not w.down)
+ev, _ = watch_run([0, 60, 62, 64, 66, 68, 70])
+check("a silence that keeps growing never flaps", ev == ["sensor_down"])
+ev, _ = watch_run([0, 6, 7, 8, 9, 0, 1, 2], p.SensorWatch(down_after_s=6))
+check("a very short down_after_s still fires once each way (no flapping)", ev == ["sensor_down", "sensor_up"])
+
+H = p.health_check
+check("health: fresh status, sensor ok", H({"updated": 1000, "state": "near", "sensor": "ok"}, 1010, 30)[0])
+check("health: stale status means the listener stopped", "not running" in H({"updated": 1000, "sensor": "ok"}, 1100, 30)[1])
+check("health: sensor down is not ok", not H({"updated": 1000, "sensor": "down", "sensor_silent_s": 90}, 1010, 30)[0])
+check("health: no status file is not ok", not H(None, 1010, 30)[0])
+
 # ---- serial parsing and reconnect (fake serial port) ----------------------------------------------------------------------------------------
 state = {"mode": "good", "opens": 0}
 
@@ -183,6 +209,9 @@ check("a dead port is reported as sensor-down", not src.link_ok(0.5))
 state["mode"] = "good"
 time.sleep(4.5)
 check("the port is reopened by itself and data flows again", src.reconnects >= 1 and src.link_ok() and src.rssi(8) == -66.0)
+before = src.last_data
+src._open()
+check("reopening the port is not data: the silence clock keeps running", src.last_data == before and src.last_line > before)
 src._line("PRES present=0 rssi=-127 adv=5 up=3")
 check("'not heard' parses to None", src.rssi(8) is None)
 

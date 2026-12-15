@@ -40,6 +40,25 @@ Notes:
   actions through something that holds the permission and call it by URL.
 - A restart is safe: the previous state is restored, so it is not mistaken for an arrival.
 
+## Health checks
+
+`<run_dir>/presence_status.json` is rewritten every poll. Besides the presence state it says whether the sensor is fine
+(`"sensor": "ok"` or `"down"`), how long the board has been silent, and how many reconnects, scanner resets and board reboots there were.
+
+To check it from outside, for example from cron or a monitoring tool:
+
+```
+python3 pulse_presence.py --config config.json --health     # prints one line; exit 0 = fine, 1 = problem
+```
+
+It does not open the serial port, so it is safe to run next to the live listener. It reports a problem when the sensor is down, or when
+the status file is older than `health_max_age_s` (default 30 s), which means the listener itself has stopped: a program cannot announce
+its own crash, so the freshness of its file is the test. A crontab line that notifies you every 5 minutes while something is wrong:
+
+```
+*/5 * * * * /usr/bin/python3 /path/to/pulse_presence.py --config /path/to/config.json --health >/dev/null || /path/to/notify.sh
+```
+
 ## Linux (systemd), untested
 
 ```ini

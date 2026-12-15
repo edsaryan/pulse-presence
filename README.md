@@ -88,6 +88,11 @@ Please don't use it for locks, alarms or anything that has to be secure: see [Li
 | `away_soft` | weaker than `leave_dbm` (or silent) for `soft_hold_s`: "probably gone", cheap and undoable (lights off) |
 | `returned_soft` | the signal is back for `return_hold_s` after an `away_soft` action ran: undo it |
 | `left` | weaker than `leave_dbm` for `leave_hold_s`: properly gone |
+| `sensor_down` | the board has sent nothing for `sensor_down_after_s` (default 60): unplugged, USB trouble, crashed |
+| `sensor_up` | the board is talking again after a `sensor_down` |
+
+`sensor_down` and `sensor_up` are about the sensor, not about you: use them for a notification, so a broken board never fails
+silently. Guest mode does not mute them.
 
 Each event lists actions in `config.json`. An action is either `{"run": ["cmd", "arg"]}` or `{"url": "http://...", "method": "POST"}`.
 Per-action options: `"hours": ["15:30","08:00"]` (only then; may wrap midnight), `"cooldown_s": 120`, `"require_real_absence": true`.
@@ -105,6 +110,8 @@ Create `<run_dir>/guest_mode` to suppress every action (a visitor is over, a fil
 
 - **A dead sensor is not an absence.** A USB hub reset silenced the board and the system turned the lights off on someone sitting at
   the desk. Now the serial port is reopened automatically, and while the board is silent the state machine freezes and cancels pending timers.
+- **A dead sensor should not be a secret either.** Freezing is safe but silent, so a broken board went unnoticed for an afternoon.
+  Now it raises `sensor_down`, and `--health` lets anything outside check on the listener (see [docs/run-as-a-service.md](docs/run-as-a-service.md)).
 - **A restart is not an arrival.** The previous state is saved and restored (if under 15 minutes old). A restart used to look like someone
   walking in, and switched the lights on during a film.
 - **A weak signal is not a departure.** Bodies, blankets and antenna angles can cost 15 dB or more at three feet. An arrival only counts as a *real*
