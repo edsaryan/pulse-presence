@@ -145,6 +145,6 @@ python3 tests/test_pulse_presence.py     # synthetic data and a fake serial port
 
 CI runs the tests on Python 3.10 and 3.13. Tested by hand with ESPHome 2026.11 and an ESP32-S3 clone on macOS. Linux is expected to work but is untested.
 
-## Licence
+## License
 
 MIT, see [LICENSE](LICENSE).
